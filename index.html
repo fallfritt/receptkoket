@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#202a30">
+  <meta name="description" content="Din personliga receptassistent. Spara, skala och laga recept.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+  <title>Receptköket</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-icon">✳</span><span>RECEPTKÖKET</span></div>
+    <div class="top-actions">
+      <button id="installBtn" class="quiet hidden" type="button">Installera</button>
+      <button id="wakeBtn" class="quiet" type="button" aria-pressed="false">☀ Håll skärmen vaken: Av</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="url-panel">
+      <label for="recipeUrl">Hämta recept från webbadress</label>
+      <div class="url-row">
+        <input id="recipeUrl" type="url" inputmode="url" placeholder="Klistra in länk till receptet">
+        <button id="fetchBtn" class="primary" type="button">Hämta recept</button>
+      </div>
+      <p class="hint" id="fetchStatus">Tips: Om webbplatsen blockerar hämtning kan du klistra in recepttexten i fältet nedan.</p>
+      <details>
+        <summary>Klistra in recepttext manuellt</summary>
+        <textarea id="rawRecipe" rows="5" placeholder="Klistra in ingredienser och instruktioner här."></textarea>
+        <button id="parseTextBtn" class="secondary" type="button">Bearbeta inklistrad text</button>
+      </details>
+    </section>
+
+    <section class="recipe-toolbar">
+      <div class="recipe-heading">
+        <input id="recipeTitle" class="title-input" value="Mitt recept" aria-label="Receptets namn">
+        <div id="recipeMeta" class="meta">Ange ett recept för att börja</div>
+      </div>
+      <div class="portion-control">
+        <span>Portioner</span>
+        <div class="stepper">
+          <button id="portionMinus" aria-label="Minska portioner">−</button>
+          <input id="portions" type="number" min="0.5" max="999" step="0.5" value="4" aria-label="Antal portioner">
+          <button id="portionPlus" aria-label="Öka portioner">+</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="recipe-layout">
+      <article class="panel ingredients-panel">
+        <div class="panel-title"><h2>Ingredienser</h2><span id="ingredientCount" class="count">0</span></div>
+        <p class="subtle">Bocka av efter hand. Mängderna räknas om med portionerna.</p>
+        <ul id="ingredients" class="ingredient-list">
+          <li class="empty">Dina ingredienser visas här.</li>
+        </ul>
+      </article>
+      <article class="panel instructions-panel">
+        <div class="panel-title"><h2>Gör så här</h2></div>
+        <ol id="instructions" class="instruction-list">
+          <li class="empty">Instruktionerna visas här.</li>
+        </ol>
+      </article>
+    </section>
+
+    <section class="bottom-actions">
+      <button id="saveBtn" class="primary" type="button">Spara recept</button>
+      <button id="newBtn" class="secondary" type="button">Nytt recept</button>
+      <button id="libraryBtn" class="secondary" type="button">Mina recept <span id="savedCount">(0)</span></button>
+      <button id="exportBtn" class="secondary" type="button">Exportera samling</button>
+      <label class="secondary import-label">Importera samling<input id="importFile" type="file" accept="application/json,.json"></label>
+      <button id="screenBtn" class="quiet" type="button">Skärmläge: normalt</button>
+    </section>
+
+    <section id="library" class="library hidden">
+      <div class="panel-title"><h2>Mina recept</h2><button id="closeLibrary" class="quiet" type="button">Stäng</button></div>
+      <div id="libraryItems"></div>
+    </section>
+  </main>
+  <footer>Receptköket · Sparas på den här enheten tills vidare</footer>
+  <script src="app.js"></script>
+</body>
+</html>

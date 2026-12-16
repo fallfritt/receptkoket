@@ -1,0 +1,11 @@
+{
+  "name": "Receptköket",
+  "short_name": "Receptköket",
+  "lang": "sv",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#f6f3ec",
+  "theme_color": "#202a30",
+  "icons": []
+}
