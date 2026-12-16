@@ -17,22 +17,21 @@
       <button id="wakeBtn" class="quiet" type="button" aria-pressed="false">☀ Håll skärmen vaken: Av</button>
     </div>
   </header>
-
   <main>
     <section class="url-panel">
       <label for="recipeUrl">Hämta recept från webbadress</label>
       <div class="url-row">
         <input id="recipeUrl" type="url" inputmode="url" placeholder="Klistra in länk till receptet">
         <button id="fetchBtn" class="primary" type="button">Hämta recept</button>
+        <button id="smartImportBtn" class="secondary" type="button">Smartimport</button>
       </div>
-      <p class="hint" id="fetchStatus">Tips: Om webbplatsen blockerar hämtning kan du klistra in recepttexten i fältet nedan.</p>
+      <p class="hint" id="fetchStatus">Smartimport skickar webbadressen till Jina Reader, en extern läsartjänst. Kontrollera alltid resultatet. Om det inte fungerar kan du klistra in recepttexten manuellt.</p>
       <details>
         <summary>Klistra in recepttext manuellt</summary>
         <textarea id="rawRecipe" rows="5" placeholder="Klistra in ingredienser och instruktioner här."></textarea>
         <button id="parseTextBtn" class="secondary" type="button">Bearbeta inklistrad text</button>
       </details>
     </section>
-
     <section class="recipe-toolbar">
       <div class="recipe-heading">
         <input id="recipeTitle" class="title-input" value="Mitt recept" aria-label="Receptets namn">
@@ -47,23 +46,17 @@
         </div>
       </div>
     </section>
-
     <section class="recipe-layout">
       <article class="panel ingredients-panel">
         <div class="panel-title"><h2>Ingredienser</h2><span id="ingredientCount" class="count">0</span></div>
         <p class="subtle">Bocka av efter hand. Mängderna räknas om med portionerna.</p>
-        <ul id="ingredients" class="ingredient-list">
-          <li class="empty">Dina ingredienser visas här.</li>
-        </ul>
+        <ul id="ingredients" class="ingredient-list"><li class="empty">Dina ingredienser visas här.</li></ul>
       </article>
       <article class="panel instructions-panel">
         <div class="panel-title"><h2>Gör så här</h2></div>
-        <ol id="instructions" class="instruction-list">
-          <li class="empty">Instruktionerna visas här.</li>
-        </ol>
+        <ol id="instructions" class="instruction-list"><li class="empty">Instruktionerna visas här.</li></ol>
       </article>
     </section>
-
     <section class="bottom-actions">
       <button id="saveBtn" class="primary" type="button">Spara recept</button>
       <button id="newBtn" class="secondary" type="button">Nytt recept</button>
@@ -72,7 +65,6 @@
       <label class="secondary import-label">Importera samling<input id="importFile" type="file" accept="application/json,.json"></label>
       <button id="screenBtn" class="quiet" type="button">Skärmläge: normalt</button>
     </section>
-
     <section id="library" class="library hidden">
       <div class="panel-title"><h2>Mina recept</h2><button id="closeLibrary" class="quiet" type="button">Stäng</button></div>
       <div id="libraryItems"></div>

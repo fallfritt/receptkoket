@@ -24,83 +24,95 @@ function render(){
 }
 function scaleIngredient(text,base,target){
   const ratio=Number(target)/Number(base); if(!Number.isFinite(ratio)||ratio===1)return text;
-  // Scale only a leading numeric quantity; preserve units and the remainder.
-  return text.replace(/^(\s*)(\d+(?:[.,]\d+)?)(?=\s|$)/,(m,space,num)=>{
-    const value=Number(num.replace(",","."))*ratio;return space+formatNumber(value);
-  });
+  return text.replace(/^(\s*)(\d+(?:[.,]\d+)?)(?=\s|$)/,(m,space,num)=>space+formatNumber(Number(num.replace(",","."))*ratio));
 }
 function formatNumber(n){if(Math.abs(n-Math.round(n))<.001)return String(Math.round(n));return String(Math.round(n*100)/100).replace(".",",")}
 function parseRecipeObject(obj,url){
   const recipe=Array.isArray(obj)?obj[0]:obj;
   const ingredients=(recipe.recipeIngredient||recipe.ingredients||[]).map(x=>({text:safeText(x),checked:false})).filter(x=>x.text);
-  let steps=[];
-  const raw=recipe.recipeInstructions||recipe.instructions||[];
+  let steps=[];const raw=recipe.recipeInstructions||recipe.instructions||[];
   function collect(v){if(typeof v==="string"){if(safeText(v))steps.push(safeText(v))}else if(Array.isArray(v))v.forEach(collect);else if(v&&typeof v==="object"){if(v.text)collect(v.text);else if(v.itemListElement)collect(v.itemListElement)}}
   collect(raw);
-  const servings=recipe.recipeYield??recipe.yield??4;
-  const match=String(Array.isArray(servings)?servings[0]:servings).match(/\d+(?:[.,]\d+)?/);
+  const servings=recipe.recipeYield??recipe.yield??4,match=String(Array.isArray(servings)?servings[0]:servings).match(/\d+(?:[.,]\d+)?/);
   const portions=match?Number(match[0].replace(",",".")):4;
   current={id:null,title:safeText(recipe.name)||"Importerat recept",url:url||"",basePortions:portions||4,portions:portions||4,ingredients,instructions:steps,meta:recipe.totalTime?`Total tid: ${recipe.totalTime}`:""};
   render();$("fetchStatus").textContent=`Receptet lästes in. ${ingredients.length} ingredienser och ${steps.length} steg hittades.`;
 }
 function findRecipeJsonLd(html){
   const doc=new DOMParser().parseFromString(html,"text/html");
-  const scripts=[...doc.querySelectorAll('script[type="application/ld+json"]')];
-  for(const s of scripts){try{
-    const data=JSON.parse(s.textContent);
-    const stack=[data];while(stack.length){const x=stack.pop();if(!x)continue;if(Array.isArray(x)){stack.push(...x);continue}if(typeof x==="object"){const types=[].concat(x["@type"]||[]);if(types.includes("Recipe"))return x;if(x["@graph"])stack.push(x["@graph"]);for(const [k,v] of Object.entries(x))if(k!=="@graph"&&typeof v==="object")stack.push(v)}}
+  for(const s of [...doc.querySelectorAll('script[type="application/ld+json"]')]){try{
+    const data=JSON.parse(s.textContent),stack=[data];
+    while(stack.length){const x=stack.pop();if(!x)continue;if(Array.isArray(x)){stack.push(...x);continue}if(typeof x==="object"){const types=[].concat(x["@type"]||[]);if(types.includes("Recipe"))return x;if(x["@graph"])stack.push(x["@graph"]);for(const [k,v] of Object.entries(x))if(k!=="@graph"&&typeof v==="object")stack.push(v)}}
   }catch{}}
   return null;
 }
 async function fetchRecipe(){
   const url=safeText($("recipeUrl").value);if(!url){$("fetchStatus").textContent="Klistra först in en webbadress.";return}
-  try{const parsed=new URL(url);if(!["http:","https:"].includes(parsed.protocol))throw Error("Ogiltig adress")}
-  catch{$("fetchStatus").textContent="Kontrollera webbadressen.";return}
+  try{const parsed=new URL(url);if(!["http:","https:"].includes(parsed.protocol))throw Error()}catch{$("fetchStatus").textContent="Kontrollera webbadressen.";return}
   $("fetchStatus").textContent="Försöker läsa receptet direkt från webbplatsen…";
+  try{const response=await fetch(url,{mode:"cors",credentials:"omit"});if(!response.ok)throw Error();const recipe=findRecipeJsonLd(await response.text());if(!recipe)throw Error();parseRecipeObject(recipe,url)}
+  catch{$("fetchStatus").textContent="Webbplatsen tillåter inte direkt hämtning eller saknar läsbar receptdata. Prova Smartimport eller klistra in recepttexten manuellt."}
+}
+
+/* Smartimport via Jina Reader. Webbadressen skickas till en extern tjänst. */
+async function smartImport(){
+  const url=safeText($("recipeUrl").value);
+  if(!url){$("fetchStatus").textContent="Klistra först in en webbadress.";return}
+  try{const u=new URL(url);if(!["http:","https:"].includes(u.protocol))throw Error()}catch{$("fetchStatus").textContent="Kontrollera webbadressen.";return}
+  $("fetchStatus").textContent="Smartimport läser sidan via Jina Reader. Webbadressen skickas till en extern tjänst…";
   try{
-    const response=await fetch(url,{mode:"cors",credentials:"omit"});if(!response.ok)throw Error("Webbplatsen svarade inte");
-    const html=await response.text(),recipe=findRecipeJsonLd(html);if(!recipe)throw Error("Hittade ingen strukturerad receptdata");
-    parseRecipeObject(recipe,url);
-  }catch(e){
-    $("fetchStatus").textContent="Webbplatsen tillåter inte direkt hämtning eller saknar läsbar receptdata. Öppna sidan, kopiera receptets text och klistra in den under «Klistra in recepttext manuellt». Serverstöd kan läggas till senare.";
-  }
+    const response=await fetch("https://r.jina.ai/"+url,{headers:{"Accept":"text/plain"}});
+    if(!response.ok)throw Error("Läsartjänsten kunde inte läsa sidan.");
+    const body=await response.text(),lines=body.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+    let title="",ingredients=[],instructions=[],section="";
+    const noise=/^(jump to|advertisement|sponsored|nutrition facts|related recipes|you may also like|comments|share this|subscribe|equipment|reviews|leave a review)/i;
+    for(let i=0;i<lines.length;i++){
+      const raw=lines[i],line=raw.replace(/^[-*•]\s*/,"").replace(/^\d+[.)]\s*/,"").trim();
+      if(!title){const candidate=line.replace(/^title:\s*/i,"").replace(/^#+\s*/,"");if(candidate.length>3&&candidate.length<140&&!/^url:|^markdown content/i.test(candidate))title=candidate.replace(/\s*\|.*$/,"")}
+      if(/^(ingredients|ingredienser)\b/i.test(line)){section="ingredients";continue}
+      if(/^(instructions|directions|method|preparation|how to make|gör så här|tillagning|instruktioner)\b/i.test(line)){section="steps";continue}
+      if(/^#{1,4}\s/.test(raw)&&section){section="";continue}
+      if(noise.test(line)||line.length<2||/^https?:\/\//i.test(line))continue;
+      if(section==="ingredients")ingredients.push({text:line,checked:false});
+      if(section==="steps")instructions.push(line);
+    }
+    ingredients=ingredients.slice(0,100);instructions=instructions.slice(0,100);
+    if(!ingredients.length||!instructions.length)throw Error("Hittade inte både ingredienser och instruktioner.");
+    current={id:null,title:title||"Importerat recept",url,basePortions:4,portions:4,ingredients,instructions,meta:"Smartimport · kontrollera innehållet"};
+    render();$("fetchStatus").textContent=`Smartimport klar: ${ingredients.length} ingredienser och ${instructions.length} steg. Kontrollera resultatet innan du sparar.`;
+  }catch(e){$("fetchStatus").textContent="Smartimport hittade inte receptets delar. Prova manuell inklistring. "+(e.message||"")}
 }
 function parsePastedText(){
   const raw=$("rawRecipe").value.trim();if(!raw){$("fetchStatus").textContent="Klistra in recepttext först.";return}
-  const lines=raw.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-  const title=lines[0]||"Inklistrat recept";let inInstructions=false,ingredients=[],instructions=[],portion=4;
+  const lines=raw.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),title=lines[0]||"Inklistrat recept";
+  let inInstructions=false,ingredients=[],instructions=[],portion=4;
   for(const line of lines.slice(1)){
-    const low=line.toLowerCase();
-    const p=line.match(/(?:portioner|personer|servings?)\s*[:\-]?\s*(\d+(?:[.,]\d+)?)/i);if(p)portion=Number(p[1].replace(",","."))||4;
+    const low=line.toLowerCase(),p=line.match(/(?:portioner|personer|servings?)\s*[:\-]?\s*(\d+(?:[.,]\d+)?)/i);if(p)portion=Number(p[1].replace(",","."))||4;
     if(/^(gör så här|instruktioner|tillagning|method|directions)/i.test(low)){inInstructions=true;continue}
     if(/^(ingredienser|ingredients)/i.test(low))continue;
-    if(inInstructions)instructions.push(line.replace(/^\d+[\.\)]\s*/,""));
-    else ingredients.push({text:line.replace(/^[-•]\s*/,""),checked:false});
+    if(inInstructions)instructions.push(line.replace(/^\d+[.)]\s*/,""));else ingredients.push({text:line.replace(/^[-•]\s*/,""),checked:false});
   }
-  current={id:null,title, url:$("recipeUrl").value.trim(),basePortions:portion,portions:portion,ingredients,instructions,meta:"Inläst från inklistrad text"};
-  render();$("fetchStatus").textContent="Texten har delats upp. Kontrollera gärna att ingredienser och steg hamnat rätt.";
+  current={id:null,title,url:$("recipeUrl").value.trim(),basePortions:portion,portions:portion,ingredients,instructions,meta:"Inläst från inklistrad text"};
+  render();$("fetchStatus").textContent="Texten har delats upp. Kontrollera att ingredienser och steg hamnat rätt.";
 }
 function saveRecipe(){
   current.title=safeText($("recipeTitle").value)||"Namnlöst recept";current.url=$("recipeUrl").value.trim();
   if(!current.ingredients.length&&!current.instructions.length){$("fetchStatus").textContent="Det finns inget recept att spara ännu.";return}
-  const list=readLibrary(),idx=list.findIndex(x=>x.id===current.id);
-  if(!current.id)current.id=crypto.randomUUID?crypto.randomUUID():String(Date.now());
-  const copy=JSON.parse(JSON.stringify(current));if(idx>=0)list[idx]=copy;else list.unshift(copy);writeLibrary(list);
-  $("fetchStatus").textContent="Receptet är sparat på den här enheten.";
+  const list=readLibrary(),idx=list.findIndex(x=>x.id===current.id);if(!current.id)current.id=crypto.randomUUID?crypto.randomUUID():String(Date.now());
+  const copy=JSON.parse(JSON.stringify(current));if(idx>=0)list[idx]=copy;else list.unshift(copy);writeLibrary(list);$("fetchStatus").textContent="Receptet är sparat på den här enheten.";
 }
 function loadRecipe(id){const r=readLibrary().find(x=>x.id===id);if(!r)return;current=JSON.parse(JSON.stringify(r));$("library").classList.add("hidden");render()}
 function showLibrary(){
-  const host=$("libraryItems");host.innerHTML="";const list=readLibrary();
-  if(!list.length)host.textContent="Inga sparade recept ännu.";
+  const host=$("libraryItems");host.innerHTML="";const list=readLibrary();if(!list.length)host.textContent="Inga sparade recept ännu.";
   list.forEach(r=>{const row=document.createElement("div");row.className="library-item";const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("small");name.textContent=r.title;meta.textContent=`${r.ingredients.length} ingredienser · ${r.portions} portioner`;info.append(name,meta);
     const actions=document.createElement("div"),open=document.createElement("button"),del=document.createElement("button");open.className="secondary";open.textContent="Öppna";open.onclick=()=>loadRecipe(r.id);del.className="quiet";del.textContent="Ta bort";del.onclick=()=>{writeLibrary(readLibrary().filter(x=>x.id!==r.id));showLibrary()};actions.append(open,del);row.append(info,actions);host.append(row)});
   $("library").classList.remove("hidden");
 }
-function exportLibrary(){const blob=new Blob([JSON.stringify({format:"receptkoket",version:1,recipes:readLibrary()},null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="receptkoket-recept.json";a.click();URL.revokeObjectURL(a.href)}
-async function importLibrary(file){try{const data=JSON.parse(await file.text());const incoming=Array.isArray(data)?data:data.recipes;if(!Array.isArray(incoming))throw Error();const byId=new Map(readLibrary().map(x=>[x.id,x]));incoming.forEach(r=>{if(r&&r.title&&Array.isArray(r.ingredients)&&Array.isArray(r.instructions)){if(!r.id)r.id=String(Date.now()+Math.random());byId.set(r.id,r)}});writeLibrary([...byId.values()]);$("fetchStatus").textContent=`Importerade ${incoming.length} recept.`}catch{$("fetchStatus").textContent="Filen kunde inte importeras. Välj en Receptköket-export."}}
-async function toggleWake(){try{if(wakeLock){await wakeLock.release();wakeLock=null}else if("wakeLock" in navigator){wakeLock=await navigator.wakeLock.request("screen");wakeLock.addEventListener("release",()=>{wakeLock=null;updateWakeButton()})}else{$("fetchStatus").textContent="Den här webbläsaren stöder inte skärmlåsning."}}catch{$("fetchStatus").textContent="Kunde inte aktivera skärmlåsning. Kontrollera att sidan är aktiv och körs via HTTPS."}updateWakeButton()}
+function exportLibrary(){const blob=new Blob([JSON.stringify({format:"receptkoket",version:1,recipes:readLibrary()},null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="receptkoket-recept.json";a.click();URL.revokeObjectURL(a.href)}
+async function importLibrary(file){try{const data=JSON.parse(await file.text()),incoming=Array.isArray(data)?data:data.recipes;if(!Array.isArray(incoming))throw Error();const byId=new Map(readLibrary().map(x=>[x.id,x]));incoming.forEach(r=>{if(r&&r.title&&Array.isArray(r.ingredients)&&Array.isArray(r.instructions)){if(!r.id)r.id=String(Date.now()+Math.random());byId.set(r.id,r)}});writeLibrary([...byId.values()]);$("fetchStatus").textContent=`Importerade ${incoming.length} recept.`}catch{$("fetchStatus").textContent="Filen kunde inte importeras. Välj en Receptköket-export."}}
+async function toggleWake(){try{if(wakeLock){await wakeLock.release();wakeLock=null}else if("wakeLock"in navigator){wakeLock=await navigator.wakeLock.request("screen");wakeLock.addEventListener("release",()=>{wakeLock=null;updateWakeButton()})}else{$("fetchStatus").textContent="Den här webbläsaren stöder inte skärmlåsning."}}catch{$("fetchStatus").textContent="Kunde inte aktivera skärmlåsning. Kontrollera HTTPS och att sidan är aktiv."}updateWakeButton()}
 function updateWakeButton(){$("wakeBtn").textContent=`☀ Håll skärmen vaken: ${wakeLock?"På":"Av"}`;$("wakeBtn").setAttribute("aria-pressed",String(!!wakeLock))}
-$("fetchBtn").onclick=fetchRecipe;$("parseTextBtn").onclick=parsePastedText;$("saveBtn").onclick=saveRecipe;$("libraryBtn").onclick=showLibrary;$("closeLibrary").onclick=()=>$("library").classList.add("hidden");$("exportBtn").onclick=exportLibrary;$("importFile").onchange=e=>{if(e.target.files[0])importLibrary(e.target.files[0]);e.target.value=""};
+$("fetchBtn").onclick=fetchRecipe;$("smartImportBtn").onclick=smartImport;$("parseTextBtn").onclick=parsePastedText;$("saveBtn").onclick=saveRecipe;$("libraryBtn").onclick=showLibrary;$("closeLibrary").onclick=()=>$("library").classList.add("hidden");$("exportBtn").onclick=exportLibrary;$("importFile").onchange=e=>{if(e.target.files[0])importLibrary(e.target.files[0]);e.target.value=""};
 $("portionMinus").onclick=()=>{$("portions").value=Math.max(.5,Number($("portions").value)-.5);current.portions=Number($("portions").value);render()};
 $("portionPlus").onclick=()=>{$("portions").value=Number($("portions").value)+.5;current.portions=Number($("portions").value);render()};
 $("portions").onchange=()=>{current.portions=Math.max(.5,Number($("portions").value)||current.basePortions);render()};
@@ -109,7 +121,7 @@ $("newBtn").onclick=()=>{current={id:null,title:"Mitt recept",url:"",basePortion
 $("screenBtn").onclick=()=>{document.body.classList.toggle("wide-mode");const wide=document.body.classList.contains("wide-mode");$("screenBtn").textContent=`Skärmläge: ${wide?"extra brett":"normalt"}`};
 window.addEventListener("beforeunload",()=>{if(wakeLock)wakeLock.release()});
 document.addEventListener("visibilitychange",async()=>{if(document.visibilityState==="visible"&&wakeLock){try{wakeLock=await navigator.wakeLock.request("screen");updateWakeButton()}catch{}}});
-if("serviceWorker" in navigator && location.protocol.startsWith("http"))navigator.serviceWorker.register("./sw.js").catch(()=>{});
+if("serviceWorker"in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("./sw.js").catch(()=>{});
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredInstall=e;$("installBtn").classList.remove("hidden")});
 $("installBtn").onclick=async()=>{if(deferredInstall){deferredInstall.prompt();deferredInstall=null}};
 updateSavedCount();render();
