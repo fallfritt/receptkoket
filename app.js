@@ -358,34 +358,6 @@ async function smartImport() {
     button.disabled = false;
   }
 }
-
-async function smartImport(){
-  const url=safeText($("recipeUrl").value);
-  if(!url){$("fetchStatus").textContent="Klistra först in en webbadress.";return}
-  try{const u=new URL(url);if(!["http:","https:"].includes(u.protocol))throw Error()}catch{$("fetchStatus").textContent="Kontrollera webbadressen.";return}
-  $("fetchStatus").textContent="Smartimport läser sidan via Jina Reader. Webbadressen skickas till en extern tjänst…";
-  try{
-    const response=await fetch("https://r.jina.ai/"+url,{headers:{"Accept":"text/plain"}});
-    if(!response.ok)throw Error("Läsartjänsten kunde inte läsa sidan.");
-    const body=await response.text(),lines=body.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-    let title="",ingredients=[],instructions=[],section="";
-    const noise=/^(jump to|advertisement|sponsored|nutrition facts|related recipes|you may also like|comments|share this|subscribe|equipment|reviews|leave a review)/i;
-    for(let i=0;i<lines.length;i++){
-      const raw=lines[i],line=raw.replace(/^[-*•]\s*/,"").replace(/^\d+[.)]\s*/,"").trim();
-      if(!title){const candidate=line.replace(/^title:\s*/i,"").replace(/^#+\s*/,"");if(candidate.length>3&&candidate.length<140&&!/^url:|^markdown content/i.test(candidate))title=candidate.replace(/\s*\|.*$/,"")}
-      if(/^(ingredients|ingredienser)\b/i.test(line)){section="ingredients";continue}
-      if(/^(instructions|directions|method|preparation|how to make|gör så här|tillagning|instruktioner)\b/i.test(line)){section="steps";continue}
-      if(/^#{1,4}\s/.test(raw)&&section){section="";continue}
-      if(noise.test(line)||line.length<2||/^https?:\/\//i.test(line))continue;
-      if(section==="ingredients")ingredients.push({text:line,checked:false});
-      if(section==="steps")instructions.push(line);
-    }
-    ingredients=ingredients.slice(0,100);instructions=instructions.slice(0,100);
-    if(!ingredients.length||!instructions.length)throw Error("Hittade inte både ingredienser och instruktioner.");
-    current={id:null,title:title||"Importerat recept",url,basePortions:4,portions:4,ingredients,instructions,meta:"Smartimport · kontrollera innehållet"};
-    render();$("fetchStatus").textContent=`Smartimport klar: ${ingredients.length} ingredienser och ${instructions.length} steg. Kontrollera resultatet innan du sparar.`;
-  }catch(e){$("fetchStatus").textContent="Smartimport hittade inte receptets delar. Prova manuell inklistring. "+(e.message||"")}
-}
 function parsePastedText(){
   const raw=$("rawRecipe").value.trim();if(!raw){$("fetchStatus").textContent="Klistra in recepttext först.";return}
   const lines=raw.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),title=lines[0]||"Inklistrat recept";
