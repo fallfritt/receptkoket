@@ -54,7 +54,311 @@ async function fetchRecipe(){
   catch{$("fetchStatus").textContent="Webbplatsen tillåter inte direkt hämtning eller saknar läsbar receptdata. Prova Smartimport eller klistra in recepttexten manuellt."}
 }
 
-/* Smartimport via Jina Reader. Webbadressen skickas till en extern tjänst. */
+
+/* Smartimport via Jina Reader.
+   Webbadressen skickas till en extern tjänst. */
+
+function normalizeRecipeHeading(value) {
+  return safeText(value)
+    .replace(/^#{1,6}\s*/, "")
+    .replace(/\*\*/g, "")
+    .replace(/__/g, "")
+    .replace(/:$/, "")
+    .toLocaleLowerCase("sv-SE");
+}
+
+function findStructuredRecipe(data) {
+  const stack = [data];
+
+  while (stack.length) {
+    const item = stack.pop();
+
+    if (!item) continue;
+
+    if (Array.isArray(item)) {
+      stack.push(...item);
+      continue;
+    }
+
+    if (typeof item !== "object") continue;
+
+    const types = [].concat(item["@type"] || [])
+      .map(x => String(x).toLowerCase());
+
+    if (
+      types.includes("recipe") &&
+      item.recipeIngredient &&
+      item.recipeInstructions
+    ) {
+      return item;
+    }
+
+    Object.values(item).forEach(value => {
+      if (value && typeof value === "object") {
+        stack.push(value);
+      }
+    });
+  }
+
+  return null;
+}
+
+function parseStructuredRecipe(recipe, url) {
+  const ingredients = (recipe.recipeIngredient || [])
+    .map(item => ({
+      text: safeText(item),
+      checked: false
+    }))
+    .filter(item => item.text);
+
+  const instructions = [];
+
+  function collectSteps(value) {
+    if (typeof value === "string") {
+      if (safeText(value)) instructions.push(safeText(value));
+    } else if (Array.isArray(value)) {
+      value.forEach(collectSteps);
+    } else if (value && typeof value === "object") {
+      if (value.text) collectSteps(value.text);
+      else if (value.itemListElement) {
+        collectSteps(value.itemListElement);
+      }
+    }
+  }
+
+  collectSteps(recipe.recipeInstructions || []);
+
+  if (!ingredients.length || !instructions.length) {
+    throw Error("Receptdata saknar ingredienser eller instruktioner.");
+  }
+
+  const yieldValue = recipe.recipeYield || 4;
+  const match = String(
+    Array.isArray(yieldValue) ? yieldValue[0] : yieldValue
+  ).match(/\d+(?:[.,]\d+)?/);
+
+  const portions = match
+    ? Number(match[0].replace(",", "."))
+    : 4;
+
+  return {
+    id: null,
+    title: safeText(recipe.name) || "Importerat recept",
+    url,
+    basePortions: portions || 4,
+    portions: portions || 4,
+    ingredients,
+    instructions,
+    meta: "Smartimport · strukturerad receptdata"
+  };
+}
+
+function parseSmartRecipeText(body, url) {
+  // Försök först hitta JSON-LD om tjänsten returnerat sådan data.
+  const jsonBlocks = body.match(
+    /<script[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi
+  ) || [];
+
+  for (const block of jsonBlocks) {
+    try {
+      const json = block
+        .replace(/^<script[^>]*>/i, "")
+        .replace(/<\/script>$/i, "");
+
+      const recipe = findStructuredRecipe(JSON.parse(json));
+
+      if (recipe) {
+        return parseStructuredRecipe(recipe, url);
+      }
+    } catch (error) {
+      // Fortsätt med vanlig text om JSON inte går att läsa.
+    }
+  }
+
+  // Om svaret är JSON från läsartjänsten, försök läsa textfältet.
+  try {
+    const data = JSON.parse(body);
+    body = data.content || data.text || body;
+  } catch (error) {
+    // Svaret var vanlig text.
+  }
+
+  const lines = body
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean);
+
+  let title = "";
+  let section = "";
+  const ingredients = [];
+  const instructions = [];
+
+  const ingredientHeading =
+    /^(ingredients?|ingredienser|du behöver|det här behöver du|what you need|you will need)$/i;
+
+  const instructionHeading =
+    /^(instructions?|directions?|method|preparation|gör så här|så här gör du|tillagning|instruktioner|beskrivning)$/i;
+
+  const stopHeading =
+    /^(nutrition|näringsvärde|tips|anteckningar|notes|comments|kommentarer|related recipes|relaterade recept|equipment|utrustning|förvaring|servering)$/i;
+
+  const noise =
+    /^(advertisement|sponsored|annons|jump to|share this|subscribe|comments|leave a review)/i;
+
+  for (const raw of lines) {
+    const heading = normalizeRecipeHeading(raw);
+
+    const line = raw
+      .replace(/^>\s*/, "")
+      .replace(/^[-*•+]\s*/, "")
+      .replace(/^\d+[.)]\s*/, "")
+      .replace(/\*\*/g, "")
+      .trim();
+
+    if (!title) {
+      const titleMatch = raw.match(/^title\s*:\s*(.+)$/i);
+
+      if (titleMatch) {
+        title = safeText(titleMatch[1]);
+      } else if (/^#\s+/.test(raw)) {
+        title = safeText(raw.replace(/^#+\s*/, ""));
+      }
+    }
+
+    if (ingredientHeading.test(heading)) {
+      section = "ingredients";
+      continue;
+    }
+
+    if (instructionHeading.test(heading)) {
+      section = "instructions";
+      continue;
+    }
+
+    if (stopHeading.test(heading)) {
+      section = "";
+      continue;
+    }
+
+    // En ny Markdown-rubrik avslutar den gamla sektionen.
+    if (/^#{1,6}\s/.test(raw)) {
+      section = "";
+      continue;
+    }
+
+    if (
+      !line ||
+      line.length < 2 ||
+      noise.test(line) ||
+      /^https?:\/\//i.test(line)
+    ) {
+      continue;
+    }
+
+    if (section === "ingredients" && line.length < 250) {
+      ingredients.push({
+        text: line,
+        checked: false
+      });
+    }
+
+    if (section === "instructions" && line.length < 1200) {
+      instructions.push(line);
+    }
+  }
+
+  if (!ingredients.length || !instructions.length) {
+    throw Error(
+      "Sidan kunde läsas, men jag hittade inte både ingredienser och instruktioner."
+    );
+  }
+
+  return {
+    id: null,
+    title: title || "Importerat recept",
+    url,
+    basePortions: 4,
+    portions: 4,
+    ingredients: ingredients.slice(0, 100),
+    instructions: instructions.slice(0, 100),
+    meta: "Smartimport · kontrollera innehållet"
+  };
+}
+
+async function smartImport() {
+  const url = safeText($("recipeUrl").value);
+
+  if (!url) {
+    $("fetchStatus").textContent =
+      "Klistra först in en webbadress.";
+    return;
+  }
+
+  try {
+    const parsed = new URL(url);
+
+    if (!["http:", "https:"].includes(parsed.protocol)) {
+      throw Error();
+    }
+  } catch {
+    $("fetchStatus").textContent =
+      "Kontrollera webbadressen.";
+    return;
+  }
+
+  const button = $("smartImportBtn");
+  button.disabled = true;
+
+  $("fetchStatus").textContent =
+    "Smartimport läser sidan via Jina Reader. Webbadressen skickas till en extern tjänst…";
+
+  try {
+    const response = await fetch(
+      "https://r.jina.ai/" + url,
+      {
+        headers: {
+          "Accept": "text/plain"
+        },
+        cache: "no-store"
+      }
+    );
+
+    if (!response.ok) {
+      throw Error(
+        "Läsartjänsten svarade med HTTP " + response.status + "."
+      );
+    }
+
+    const body = await response.text();
+
+    if (!body || body.trim().length < 80) {
+      throw Error(
+        "Läsartjänsten returnerade inget användbart sidinnehåll."
+      );
+    }
+
+    const recipe = parseSmartRecipeText(body, url);
+
+    current = recipe;
+    render();
+
+    $("fetchStatus").textContent =
+      "Smartimport klar: " +
+      recipe.ingredients.length +
+      " ingredienser och " +
+      recipe.instructions.length +
+      " steg. Kontrollera resultatet innan du sparar.";
+
+  } catch (error) {
+    $("fetchStatus").textContent =
+      "Smartimport misslyckades: " +
+      (error.message || "Sidan kunde inte läsas.") +
+      " Prova manuell inklistring.";
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function smartImport(){
   const url=safeText($("recipeUrl").value);
   if(!url){$("fetchStatus").textContent="Klistra först in en webbadress.";return}
